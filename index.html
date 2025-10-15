@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D物理パルクールゲーム (物理演算修正版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+            background-color: #111;
+            font-family: 'Inter', sans-serif;
+            overscroll-behavior: none;
+        }
+        #game-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 98vw;
+            height: 98vh;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #info-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            max-width: 280px;
+            z-index: 10;
+        }
+        #controls-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            width: 220px;
+            z-index: 10;
+            font-size: 12px;
+        }
+        .control-item { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+        .control-item label { white-space: nowrap; margin-right: 6px; }
+        .control-item input[type="range"] { width: 90px; }
+        .control-item span { min-width: 35px; text-align: right; }
+        .panel-button { width: 100%; padding: 5px; font-size: 12px; color: white; border: none; border-radius: 5px; cursor: pointer; transition: background-color: 0.3s; margin-top: 6px; text-align: center;}
+        #gemini-button { background: linear-gradient(45deg, #4285F4, #9B72CB, #D96570, #F2A60F); color: white; font-weight: bold; }
+        #switch-button { background-color: #059669; }
+        #param-reset-button { background-color: #d97706; }
+        #player-reset-button { background-color: #4f46e5; }
+
+        #message-box { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background-color: rgba(255, 255, 0, 0.8); color: black; padding: 20px; border-radius: 10px; font-size: 24px; font-weight: bold; display: none; text-align: center; z-index: 100; }
+        #touch-controls { position: absolute; bottom: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20; }
+        #joystick-area { position: absolute; bottom: 30px; left: 30px; width: 150px; height: 150px; background-color: rgba(255, 255, 255, 0.2); border-radius: 50%; pointer-events: auto; }
+        #joystick-handle { position: absolute; top: 50%; left: 50%; width: 60px; height: 60px; background-color: rgba(255, 255, 255, 0.5); border-radius: 50%; transform: translate(-50%, -50%); }
+        #jump-button { position: absolute; bottom: 40px; right: 40px; width: 100px; height: 100px; background-color: rgba(255, 255, 255, 0.4); border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 20px; font-weight: bold; color: white; border: 3px solid rgba(255, 255, 255, 0.6); pointer-events: auto; user-select: none; }
+        
+        #control-target-display { font-weight: bold; text-align: center; margin-bottom: 6px; background-color: rgba(0,0,0,0.3); padding: 4px; border-radius: 5px; }
+
+        #gemini-modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.6); z-index: 200; display: none; justify-content: center; align-items: center; }
+        #gemini-modal { background-color: #2d3748; color: white; padding: 25px; border-radius: 10px; width: 90%; max-width: 500px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        #gemini-prompt { width: 100%; height: 100px; background-color: #1a202c; border: 1px solid #4a5568; color: white; border-radius: 5px; padding: 10px; margin-top: 10px; font-size: 16px; }
+        .gemini-button { width: 100%; padding: 10px; font-size: 16px; border-radius: 5px; border: none; cursor: pointer; margin-top: 15px; }
+        #gemini-generate-btn { background-color: #4285F4; color: white; font-weight: bold; }
+        #gemini-close-btn { background-color: #718096; color: white; }
+        #gemini-loader { border: 4px solid #f3f3f3; border-top: 4px solid #4285F4; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 20px auto; display: none; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        #stage-title-display { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background-color: rgba(0,0,0,0.7); color: white; padding: 10px 20px; border-radius: 8px; font-size: 18px; font-weight: bold; z-index: 10; display: none; opacity: 0; transition: opacity 0.5s ease-in-out; }
+
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+    <div id="info-panel">
+        <h2 class="text-lg font-bold mb-2">ステージ情報</h2>
+        <p>現在のステージ: <span id="stage-number-display">1</span></p>
+        <p id="stage-title-container" style="display: none;">タイトル: <span id="stage-title-text" class="font-bold"></span></p>
+        <hr class="my-2 border-gray-600">
+        <h2 class="text-base font-bold mb-1">操作方法</h2>
+        <p><b>PC:</b> W,A,S,D移動, スペースでジャンプ</p>
+        <p><b>タブレット:</b> パッドで移動, ボタンでジャンプ</p>
+    </div>
+    <div id="controls-panel">
+        <h2 class="text-base font-bold mb-2 text-center">物理パラメータ調整</h2>
+        <p id="control-target-display">操作対象: プレイヤー</p>
+        <div class="control-item"> <label for="gravity">重力</label> <input type="range" id="gravity" min="-30" max="0" value="-9.82" step="0.1"> <span id="gravity-value">-9.82</span> </div>
+        <div class="control-item"> <label for="restitution">反発</label> <input type="range" id="restitution" min="0" max="1.5" value="0.3" step="0.01"> <span id="restitution-value">0.30</span> </div>
+        <div class="control-item"> <label for="friction">摩擦</label> <input type="range" id="friction" min="0" max="1" value="0.4" step="0.01"> <span id="friction-value">0.40</span> </div>
+        <hr class="my-2 border-gray-500">
+        <div class="control-item"> <label for="jump-force">ジャンプ</label> <input type="range" id="jump-force" min="1" max="15" value="7" step="0.1"> <span id="jump-force-value">7.0</span> </div>
+        <div class="control-item"> <label for="move-speed">速度</label> <input type="range" id="move-speed" min="1" max="15" value="5" step="0.1"> <span id="move-speed-value">5.0</span> </div>
+        <button id="gemini-button" class="panel-button">✨ AIステージ生成</button>
+        <button id="switch-button" class="panel-button">物理操作切り替え</button>
+        <button id="param-reset-button" class="panel-button">パラメータリセット</button>
+        <button id="player-reset-button" class="panel-button">プレイヤーリセット</button>
+    </div>
+    <div id="message-box">GOAL!</div>
+    <div id="touch-controls">
+        <div id="joystick-area"><div id="joystick-handle"></div></div>
+        <div id="jump-button">JUMP</div>
+    </div>
+    <div id="stage-title-display"></div>
+    
+    <div id="gemini-modal-overlay">
+        <div id="gemini-modal">
+            <h2 class="text-xl font-bold">✨ Gemini AI ステージ生成</h2>
+            <p class="text-sm text-gray-400 mt-1">どんなステージで遊びたいですか？日本語で自由に入力してください。</p>
+            <textarea id="gemini-prompt" placeholder="例：空に浮かぶたくさんの島々を飛び移っていくステージ"></textarea>
+            <div id="gemini-loader"></div>
+            <button id="gemini-generate-btn" class="gemini-button">生成する</button>
+            <button id="gemini-close-btn" class="gemini-button">閉じる</button>
+        </div>
+    </div>
+
+    <script type="module">
+        let scene, camera, renderer, world;
+        let playerBody, playerMesh;
+        let controls = {};
+        const bodies = [];
+        let pendulumBodies = [];
+        const timeStep = 1 / 60;
+        let lastCallTime = performance.now();
+        let currentStage = 1;
+        let controlTarget = 'player';
+        let moveSpeed = 5;
+        let jumpForce = 7;
+        let canJump = false;
+        const playerRadius = 0.5;
+        const stageStartPositions = { 1: new CANNON.Vec3(0, 5, 15), 2: new CANNON.Vec3(0, 2, 40), 'ai': new CANNON.Vec3(0, 2, 0) };
+        // ★ 修正点: 物理材質をグローバルスコープで保持
+        let playerMaterial, pendulumMaterial, groundMaterial;
+        const defaultParams = {
+            world: { gravityY: -9.82 },
+            player: { restitution: 0.3, friction: 0.4 },
+            pendulum: { restitution: 0.9, friction: 0.1 }
+        };
+        let cameraTarget = new THREE.Vector3();
+        let cameraDistance = 5;
+        let cameraAzimuth = Math.PI, cameraElevation = Math.PI / 6;
+        let isDragging = false;
+        let lastPointerX = null, lastPointerY = null;
+        const joystickVector = { x: 0, z: 0 };
+        const gameContainer = document.getElementById('game-container');
+
+        const geminiModalOverlay = document.getElementById('gemini-modal-overlay');
+        document.getElementById('gemini-button').addEventListener('click', () => { geminiModalOverlay.style.display = 'flex'; });
+        document.getElementById('gemini-close-btn').addEventListener('click', () => { geminiModalOverlay.style.display = 'none'; });
+        document.getElementById('gemini-generate-btn').addEventListener('click', handleAiStageGeneration);
+
+        async function callGemini(payload) {
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            try {
+                const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!response.ok) throw new Error(`API Error: ${response.status}`);
+                const result = await response.json();
+                return result.candidates?.[0]?.content?.parts?.[0]?.text;
+            } catch (error) {
+                console.error("Gemini API call failed:", error);
+                showMessage("AIの応答がありませんでした", 3000, "rgba(255,50,50,0.8)");
+                return null;
+            }
+        }
+
+        async function handleAiStageGeneration() {
+            const userPrompt = document.getElementById('gemini-prompt').value;
+            if (!userPrompt) { showMessage("ステージのイメージを入力してください", 2000, "rgba(255,100,0,0.8)"); return; }
+            const geminiLoader = document.getElementById('gemini-loader');
+            const geminiGenerateBtn = document.getElementById('gemini-generate-btn');
+            geminiLoader.style.display = 'block';
+            geminiGenerateBtn.disabled = true;
+            const systemPrompt = `あなたは3D物理パルクールゲームの優秀なレベルデザイナーです。ユーザーの要望に基づき、JSON形式でステージのレイアウトを生成してください。ルール: プレイヤーは(0, 1, 0)の初期プラットフォームからスタートします。これを生成しないでください。最初のオブジェクトはジャンプで届く範囲に配置してください。オブジェクトは type ('box' or 'cylinder'), size [width, height, depth], position [x, y, z] で定義されます。標準的なジャンプは水平に3-4ユニット、垂直に2-3ユニットです。これを考慮して、挑戦的かつクリア可能なレベルを作成してください。配列の最後のオブジェクトはゴールでなければなりません。isGoalプロパティをtrueにし、色を0x00ff00のような目立つ色にしてください。オブジェクトの総数は5から15個にしてください。座標は x, z が -50から+50、yが0から30の範囲に収まるようにしてください。創造性を発揮してください！`;
+            const schema = { type: "ARRAY", items: { type: "OBJECT", properties: { type: { type: "STRING" }, size: { type: "ARRAY", items: { type: "NUMBER" } }, position: { type: "ARRAY", items: { type: "NUMBER" } }, color: { type: "STRING" }, isGoal: { type: "BOOLEAN" } }, required: ["type", "size", "position"] } };
+            const payload = { contents: [{ parts: [{ text: `System: ${systemPrompt}\nUser: ${userPrompt}` }] }], generationConfig: { responseMimeType: "application/json", responseSchema: schema } };
+            const jsonText = await callGemini(payload);
+            if (jsonText) {
+                try {
+                    const layout = JSON.parse(jsonText);
+                    buildStageFromLayout(layout);
+                    generateStageTitle(userPrompt);
+                } catch (e) {
+                    console.error("Failed to parse AI stage layout:", e);
+                    showMessage("ステージの生成に失敗しました", 3000, "rgba(255,50,50,0.8)");
+                }
+            }
+            geminiLoader.style.display = 'none';
+            geminiGenerateBtn.disabled = false;
+            geminiModalOverlay.style.display = 'none';
+        }
+
+        async function generateStageTitle(prompt) {
+             const payload = { contents: [{ parts: [{ text: `以下の説明文をもとに、このパルクールステージの短くてカッコいい日本語のタイトルを考えてください。タイトルのみを返答してください。\n\n説明文：${prompt}` }] }] };
+            const title = await callGemini(payload);
+            if (title) displayStageTitle(`AI生成ステージ: 『${title.trim()}』`);
+        }
+        
+        function displayStageTitle(title) {
+            const titleDisplay = document.getElementById('stage-title-display');
+            titleDisplay.textContent = title;
+            titleDisplay.style.display = 'block';
+            setTimeout(() => { titleDisplay.style.opacity = 1; }, 10);
+            setTimeout(() => { titleDisplay.style.opacity = 0; setTimeout(() => { titleDisplay.style.display = 'none'; }, 500); }, 4000);
+        }
+
+        function init() {
+            world = new CANNON.World();
+            world.gravity.set(0, defaultParams.world.gravityY, 0);
+            world.broadphase = new CANNON.NaiveBroadphase();
+            world.solver.iterations = 10;
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87ceeb);
+            camera = new THREE.PerspectiveCamera(75, gameContainer.clientWidth / gameContainer.clientHeight, 0.1, 1000);
+            scene.add(camera);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
+            renderer.shadowMap.enabled = true;
+            gameContainer.appendChild(renderer.domElement);
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(10, 20, 5);
+            directionalLight.castShadow = true;
+            scene.add(directionalLight);
+            createPlayer();
+            setupStage(currentStage);
+            setupEventListeners();
+            initControls();
+            animate();
+        }
+        
+        function createPlayer() {
+            playerMaterial = new CANNON.Material("playerMaterial");
+            const playerShape = new CANNON.Sphere(playerRadius);
+            playerBody = new CANNON.Body({ mass: 5, position: stageStartPositions[currentStage].clone(), shape: playerShape, material: playerMaterial });
+            playerBody.linearDamping = 0.5;
+            world.addBody(playerBody);
+            playerBody.addEventListener("collide", (event) => {
+                const contactNormal = new CANNON.Vec3();
+                if (event.contact) { if (event.contact.bi.id === playerBody.id) event.contact.ni.negate(contactNormal); else contactNormal.copy(event.contact.ni); if (contactNormal.y > 0.5) canJump = true; }
+            });
+            const playerGeometry = new THREE.SphereGeometry(playerRadius, 32, 32);
+            const pMaterial = new THREE.MeshStandardMaterial({ color: 0xff4500 });
+            playerMesh = new THREE.Mesh(playerGeometry, pMaterial);
+            playerMesh.castShadow = true;
+            scene.add(playerMesh);
+        }
+
+        function clearStage() {
+            while(world.constraints.length > 0){ world.removeConstraint(world.constraints[0]); }
+            const allStageBodies = [...bodies, ...pendulumBodies];
+            allStageBodies.forEach(body => {
+                if (body.mesh) {
+                    if (body.mesh.geometry) body.mesh.geometry.dispose();
+                    if (body.mesh.material) body.mesh.material.dispose();
+                    scene.remove(body.mesh);
+                }
+                world.removeBody(body);
+            });
+            bodies.length = 0;
+            pendulumBodies.length = 0;
+        }
+
+        function setupStage(stageNumber) {
+            clearStage();
+            currentStage = stageNumber;
+            document.getElementById('stage-number-display').textContent = stageNumber;
+            
+            groundMaterial = new CANNON.Material("groundMaterial");
+            pendulumMaterial = new CANNON.Material("pendulumMaterial");
+            
+            // ★ 修正点: 各材質に直接、初期の物理特性を設定
+            playerMaterial.restitution = defaultParams.player.restitution;
+            playerMaterial.friction = defaultParams.player.friction;
+            pendulumMaterial.restitution = defaultParams.pendulum.restitution;
+            pendulumMaterial.friction = defaultParams.pendulum.friction;
+
+            // 異なる材質同士がどう相互作用するかを定義
+            world.addContactMaterial(new CANNON.ContactMaterial(groundMaterial, playerMaterial, { friction: 0.4, restitution: 0.3 }));
+            world.addContactMaterial(new CANNON.ContactMaterial(groundMaterial, pendulumMaterial, { friction: 0.4, restitution: 0.1 }));
+            world.addContactMaterial(new CANNON.ContactMaterial(playerMaterial, pendulumMaterial, { friction: 0, restitution: 1.8 }));
+            
+            if (stageNumber === 1) createStage1(groundMaterial);
+            if (stageNumber === 2) createStage2(groundMaterial, pendulumMaterial);
+        }
+        
+        function buildStageFromLayout(layout) {
+            clearStage();
+            currentStage = 'ai';
+            document.getElementById('stage-number-display').textContent = 'AI';
+            groundMaterial = new CANNON.Material("groundMaterial");
+            playerMaterial.restitution = defaultParams.player.restitution;
+            playerMaterial.friction = defaultParams.player.friction;
+            world.addContactMaterial(new CANNON.ContactMaterial(groundMaterial, playerMaterial, { friction: 0.4, restitution: 0.3 }));
+            createPlatform({ type: 'box', size: [6, 2, 6], position: [0, -1, 0], color: 0xcccccc }, groundMaterial);
+            layout.forEach(item => createPlatform(item, groundMaterial));
+            resetPlayer();
+        }
+
+        function createStage1(material) {
+             const layout = [ { type: 'box', size: [20, 1, 30], position: [0, -0.5, 0] }, { type: 'box', size: [4, 1, 4], position: [-8, 0.5, 5] }, { type: 'box', size: [4, 1, 4], position: [-15, 1.5, -2] }, { type: 'cylinder', size: [1, 1, 2, 16], position: [-10, 3, -10] }, { type: 'box', size: [2, 1, 8], position: [0, 2.5, -12] }, { type: 'box', size: [8, 1, 2], position: [8, 3.5, -8] }, { type: 'box', size: [2, 1, 8], position: [15, 4.5, -2] }, { type: 'box', size: [15, 1, 15], position: [5, 5.5, -20], color: '0x00ff00', isGoal: true } ];
+            layout.forEach(item => createPlatform(item, material));
+        }
+        
+        function createStage2(groundMaterial, pendulumMaterial) {
+            createPlatform({ type: 'box', size: [10, 2, 10], position: [0, 0, 45] }, groundMaterial);
+            createPlatform({ type: 'box', size: [4, 1, 80], position: [0, 0, 0] }, groundMaterial);
+            createPlatform({ type: 'box', size: [15, 1, 15], position: [0, 0, -50], color: '0x00dd00', isGoal: true }, groundMaterial);
+            for (let i = 0; i < 8; i++) createPendulum(new CANNON.Vec3(0, 15, 35 - i * 10), 12, pendulumMaterial);
+        }
+
+        function createPendulum(pivotPosition, length, material) {
+            const bobRadius = 2.5;
+            const bobMass = 500;
+            const pendulumBob = new CANNON.Body({ mass: bobMass, shape: new CANNON.Sphere(bobRadius), material: material });
+            pendulumBob.position.set(pivotPosition.x + length, pivotPosition.y, pivotPosition.z);
+            const bobMesh = new THREE.Mesh( new THREE.SphereGeometry(bobRadius, 32, 32), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.8, roughness: 0.2 }));
+            bobMesh.castShadow = true;
+            pendulumBob.mesh = bobMesh;
+            world.addBody(pendulumBob);
+            pendulumBob.velocity.z = -25;
+            pendulumBodies.push(pendulumBob);
+            scene.add(bobMesh);
+            const pivot = new CANNON.Body({ mass: 0 });
+            pivot.position.copy(pivotPosition);
+            world.addBody(pivot);
+            bodies.push(pivot);
+            const constraint = new CANNON.PointToPointConstraint(pivot, new CANNON.Vec3(0, 0, 0), pendulumBob, new CANNON.Vec3(0, length, 0));
+            world.addConstraint(constraint);
+        }
+
+        function createPlatform(props, material) {
+            let { type, size, position, color = '0xaaaaaa', isGoal = false } = props;
+            let shape, geometry;
+            if (type === 'box') {
+                const [sx, sy, sz] = size;
+                shape = new CANNON.Box(new CANNON.Vec3(sx * 0.5, sy * 0.5, sz * 0.5));
+                geometry = new THREE.BoxGeometry(sx, sy, sz);
+            } else if (type === 'cylinder') {
+                const [radiusTop, radiusBottom, height, segments] = size;
+                shape = new CANNON.Cylinder(radiusTop, radiusBottom, height, segments || 16);
+                geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments || 32);
+            }
+            const body = new CANNON.Body({ mass: 0, material: material });
+            body.addShape(shape);
+            body.position.set(position[0], position[1], position[2]);
+            body.isGoal = isGoal;
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: parseInt(color) }));
+            mesh.receiveShadow = true;
+            body.mesh = mesh;
+            world.addBody(body);
+            bodies.push(body);
+            scene.add(mesh);
+        }
+
+        function initControls() {
+            const ui = { gravity: document.getElementById('gravity'), restitution: document.getElementById('restitution'), friction: document.getElementById('friction'), jumpForce: document.getElementById('jump-force'), moveSpeed: document.getElementById('move-speed'), gravityValue: document.getElementById('gravity-value'), restitutionValue: document.getElementById('restitution-value'), frictionValue: document.getElementById('friction-value'), jumpForceValue: document.getElementById('jump-force-value'), moveSpeedValue: document.getElementById('move-speed-value'), switchBtn: document.getElementById('switch-button'), paramResetBtn: document.getElementById('param-reset-button'), playerResetBtn: document.getElementById('player-reset-button'), targetDisplay: document.getElementById('control-target-display'), };
+            ui.gravity.addEventListener('input', e => { world.gravity.y = parseFloat(e.target.value); });
+            
+            // ★ 修正点: 材質そのもののプロパティを変更
+            ui.restitution.addEventListener('input', e => {
+                const value = parseFloat(e.target.value);
+                if (controlTarget === 'player') playerMaterial.restitution = value;
+                else if(pendulumMaterial) pendulumMaterial.restitution = value;
+            });
+            ui.friction.addEventListener('input', e => {
+                const value = parseFloat(e.target.value);
+                if (controlTarget === 'player') playerMaterial.friction = value;
+                else if(pendulumMaterial) pendulumMaterial.friction = value;
+            });
+
+            ui.jumpForce.addEventListener('input', e => jumpForce = parseFloat(e.target.value));
+            ui.moveSpeed.addEventListener('input', e => moveSpeed = parseFloat(e.target.value));
+            ui.switchBtn.addEventListener('click', () => { if (currentStage === 2) { controlTarget = (controlTarget === 'player') ? 'pendulum' : 'player'; updateControlPanel(); } else showMessage("このステージに操作可能な物体はありません", 1500, "rgba(255,100,0,0.8)"); });
+            
+            // ★ 修正点: リセット時に両方の材質のプロパティをリセット
+            ui.paramResetBtn.addEventListener('click', () => {
+                world.gravity.y = defaultParams.world.gravityY;
+                playerMaterial.restitution = defaultParams.player.restitution;
+                playerMaterial.friction = defaultParams.player.friction;
+                if(pendulumMaterial) {
+                    pendulumMaterial.restitution = defaultParams.pendulum.restitution;
+                    pendulumMaterial.friction = defaultParams.pendulum.friction;
+                }
+                updateControlPanel();
+            });
+
+            ui.playerResetBtn.addEventListener('click', resetPlayer);
+
+            // ★ 修正点: 表示切替時に材質のプロパティを読んでスライダーに反映
+            function updateControlPanel() {
+                ui.targetDisplay.textContent = `操作対象: ${controlTarget === 'player' ? 'プレイヤー' : '振り子'}`;
+                ui.gravity.value = world.gravity.y;
+                if (controlTarget === 'player') {
+                    ui.restitution.value = playerMaterial.restitution;
+                    ui.friction.value = playerMaterial.friction;
+                } else if (pendulumMaterial) {
+                    ui.restitution.value = pendulumMaterial.restitution;
+                    ui.friction.value = pendulumMaterial.friction;
+                }
+            }
+
+            setInterval(() => {
+                ui.gravityValue.textContent = world.gravity.y.toFixed(2);
+                if (controlTarget === 'player') {
+                    ui.restitutionValue.textContent = playerMaterial.restitution.toFixed(2);
+                    ui.frictionValue.textContent = playerMaterial.friction.toFixed(2);
+                } else if (pendulumMaterial) {
+                    ui.restitutionValue.textContent = pendulumMaterial.restitution.toFixed(2);
+                    ui.frictionValue.textContent = pendulumMaterial.friction.toFixed(2);
+                }
+                ui.jumpForceValue.textContent = jumpForce.toFixed(1);
+                ui.moveSpeedValue.textContent = moveSpeed.toFixed(1);
+            }, 100);
+            updateControlPanel();
+        }
+
+        function resetPlayer() {
+            playerBody.position.copy(stageStartPositions[currentStage]);
+            playerBody.velocity.set(0, 0, 0);
+            playerBody.angularVelocity.set(0, 0, 0);
+        }
+
+        function setupEventListeners() {
+            const joystickHandle = document.getElementById('joystick-handle');
+            const joystickArea = document.getElementById('joystick-area');
+            const joystickRadius = joystickArea.clientWidth / 2;
+            window.addEventListener('keydown', (e) => { controls[e.key.toLowerCase()] = true; });
+            window.addEventListener('keyup', (e) => { controls[e.key.toLowerCase()] = false; });
+            const startDrag = (x, y) => { isDragging = true; lastPointerX = x; lastPointerY = y; };
+            const drag = (x, y) => { if (!isDragging) return; const deltaX = x - lastPointerX, deltaY = y - lastPointerY; lastPointerX = x; lastPointerY = y; cameraAzimuth -= deltaX * 0.005; cameraElevation -= deltaY * 0.005; cameraElevation = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, cameraElevation)); };
+            const endDrag = () => { isDragging = false; };
+            renderer.domElement.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
+            renderer.domElement.addEventListener('mousemove', (e) => drag(e.clientX, e.clientY));
+            renderer.domElement.addEventListener('mouseup', endDrag);
+            renderer.domElement.addEventListener('mouseleave', endDrag);
+            renderer.domElement.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && e.target === renderer.domElement) { e.preventDefault(); startDrag(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+            renderer.domElement.addEventListener('touchmove', (e) => { if (e.touches.length === 1 && e.target === renderer.domElement) { e.preventDefault(); drag(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+            renderer.domElement.addEventListener('touchend', endDrag);
+            const handleJoystick = (touch) => { const rect = joystickArea.getBoundingClientRect(); const x = touch.clientX - rect.left - joystickRadius; const y = touch.clientY - rect.top - joystickRadius; const distance = Math.min(joystickRadius, Math.hypot(x, y)); const angle = Math.atan2(y, x); joystickHandle.style.transform = `translate(-50%, -50%) translate(${distance * Math.cos(angle)}px, ${distance * Math.sin(angle)}px)`; joystickVector.x = (distance / joystickRadius) * Math.cos(angle); joystickVector.z = (distance / joystickRadius) * Math.sin(angle); };
+            const resetJoystick = () => { joystickHandle.style.transform = `translate(-50%, -50%)`; joystickVector.x = 0; joystickVector.z = 0; };
+            joystickArea.addEventListener('touchstart', (e) => handleJoystick(e.touches[0]), { passive: false });
+            joystickArea.addEventListener('touchmove', (e) => handleJoystick(e.touches[0]), { passive: false });
+            joystickArea.addEventListener('touchend', resetJoystick);
+            const jumpButton = document.getElementById('jump-button');
+            jumpButton.addEventListener('touchstart', (e) => { e.preventDefault(); controls[' '] = true; });
+            jumpButton.addEventListener('touchend', (e) => { e.preventDefault(); controls[' '] = false; });
+            window.addEventListener('resize', () => { renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight); camera.aspect = gameContainer.clientWidth / gameContainer.clientHeight; camera.updateProjectionMatrix(); });
+        }
+        
+        function updatePlayerMovement() {
+            const velocity = playerBody.velocity;
+            const forward = new THREE.Vector3();
+            camera.getWorldDirection(forward);
+            forward.y = 0;
+            forward.normalize();
+            const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+            let moveX = 0, moveZ = 0;
+            if (controls['w']) moveZ += 1; if (controls['s']) moveZ -= 1; if (controls['a']) moveX -= 1; if (controls['d']) moveX += 1;
+            moveX += joystickVector.x; moveZ -= joystickVector.z;
+            const moveDirection = new THREE.Vector3().add(forward.clone().multiplyScalar(moveZ)).add(right.clone().multiplyScalar(moveX));
+            if (moveDirection.length() > 0.1) {
+                if (moveDirection.length() > 1.0) moveDirection.normalize();
+                moveDirection.multiplyScalar(moveSpeed);
+                velocity.x = moveDirection.x; velocity.z = moveDirection.z;
+            } else { velocity.x *= 0.9; velocity.z *= 0.9; }
+            if (controls[' '] && canJump) { velocity.y = jumpForce; canJump = false; }
+        }
+
+        function updateCamera() {
+            cameraTarget.copy(playerMesh.position);
+            const x = cameraTarget.x + cameraDistance * Math.sin(cameraAzimuth) * Math.cos(cameraElevation);
+            const y = cameraTarget.y + cameraDistance * Math.sin(cameraElevation);
+            const z = cameraTarget.z + cameraDistance * Math.cos(cameraAzimuth) * Math.cos(cameraElevation);
+            camera.position.set(x, y, z);
+            camera.lookAt(cameraTarget);
+        }
+        
+        function showMessage(text, duration = 3000, color = "rgba(255, 255, 0, 0.8)") {
+            const messageBox = document.getElementById('message-box');
+            messageBox.textContent = text;
+            messageBox.style.backgroundColor = color;
+            if (messageBox.style.display !== 'block') {
+                messageBox.style.display = 'block';
+                setTimeout(() => { messageBox.style.display = 'none'; }, duration);
+            }
+        }
+
+        function checkGameState() {
+            if (playerBody.position.y < -20) resetPlayer();
+            const goalBody = bodies.find(b => b.isGoal);
+            if (goalBody) {
+                const goalPos = goalBody.position;
+                const size = goalBody.shapes[0].halfExtents;
+                if (Math.abs(playerBody.position.x - goalPos.x) < size.x && Math.abs(playerBody.position.z - goalPos.z) < size.z && playerBody.position.y > goalPos.y) {
+                    if (currentStage === 1) { showMessage("ステージ1クリア！", 2000); setTimeout(() => { setupStage(2); resetPlayer(); }, 2000); }
+                    else if (currentStage === 2) { showMessage("ステージ2クリア！", 2000); setTimeout(() => { setupStage(1); resetPlayer(); }, 2000); }
+                    else if (currentStage === 'ai') { showMessage("AIステージクリア！おめでとう！", 5000, "rgba(0,255,100,0.8)"); setTimeout(() => { setupStage(1); resetPlayer(); }, 5000); }
+                    goalBody.isGoal = false;
+                }
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const now = performance.now();
+            const dt = (now - lastCallTime) / 1000;
+            lastCallTime = now;
+            updatePlayerMovement();
+            world.step(timeStep, dt);
+            playerMesh.position.copy(playerBody.position);
+            playerMesh.quaternion.copy(playerBody.quaternion);
+            for (const body of bodies) { if (body.mesh) { body.mesh.position.copy(body.position); body.mesh.quaternion.copy(body.quaternion); } }
+            for (const body of pendulumBodies) { if (body.mesh) { body.mesh.position.copy(body.position); body.mesh.quaternion.copy(body.quaternion); } }
+            updateCamera();
+            checkGameState();
+            renderer.render(scene, camera);
+        }
+        init();
+    </script>
+</body>
+</html>
